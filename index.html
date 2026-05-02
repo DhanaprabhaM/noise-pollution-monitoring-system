@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Noise Pollution Control Board</title>
+
+  <!-- Leaflet CSS and JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.3/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.3/dist/leaflet.js"></script>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    /* ---------- GENERAL STYLES ---------- */
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', sans-serif;
+      background: #e8f0ff;
+      color: #222;
+    }
+
+    header {
+      background: #003366;
+      color: #fff;
+      padding: 10px 40px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    header h1 { margin: 0; font-size: 22px; }
+    header .right { font-size: 14px; }
+
+    nav {
+      background: #004aad;
+      color: white;
+      padding: 10px 40px;
+      display: flex;
+      gap: 20px;
+      font-weight: bold;
+    }
+
+    nav a {
+      color: white;
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    .hero {
+      background: url('https://upload.wikimedia.org/wikipedia/commons/e/e6/City_Hall_London_2008.jpg') center/cover no-repeat;
+      padding: 100px 40px;
+      text-shadow: 2px 2px 4px rgba(0,0,0,0.4);
+    }
+
+    .hero h2 { font-size: 36px; color: #001f5c; margin-bottom: 10px; }
+    .hero p { font-size: 18px; color: #003366; margin-bottom: 20px; }
+
+    .hero button {
+      background: #ff4d4d;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      font-size: 16px;
+      cursor: pointer;
+      border-radius: 5px;
+    }
+
+    section { padding: 40px; display: none; }
+    #homeSection { display: block; }
+
+    .cards {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .card {
+      background: white;
+      border-radius: 10px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      padding: 20px;
+      width: 250px;
+      text-align: center;
+      cursor: pointer;
+      transition: 0.3s;
+    }
+
+    .card:hover { transform: scale(1.05); }
+
+    .card h3 { color: #004aad; }
+
+    .alerts {
+      background: white;
+      padding: 20px;
+      border-radius: 10px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+
+    .alert-item {
+      padding: 10px;
+      margin: 10px 0;
+      border-radius: 5px;
+      color: #111;
+      font-weight: 500;
+    }
+
+    .alert-exceeded {
+      background-color: #ffeaea;
+      border-left: 5px solid red;
+    }
+
+    .alert-normal {
+      background-color: #e0ffe0;
+      border-left: 5px solid #00b300;
+    }
+
+    button {
+      background-color: #007bff;
+      color: white;
+      border: none;
+      padding: 10px 15px;
+      margin: 5px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 15px;
+      transition: background-color 0.3s;
+    }
+
+    button:hover { background-color: #0056b3; }
+
+    .footer {
+      background: #001f3f;
+      color: white;
+      text-align: center;
+      padding: 15px;
+      margin-top: 40px;
+    }
+
+    .status-badge {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      padding: 8px 15px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: bold;
+      z-index: 9999;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+    }
+
+    .status-online {
+      background: #00b300;
+      color: white;
+    }
+
+    .status-offline {
+      background: #ff4d4d;
+      color: white;
+    }
+
+    /* ---------- MAP STYLES ---------- */
+    #mapSection {
+      height: 450px;
+    }
+
+    #noiseMap {
+      width: 100%;
+      height: 100%;
+      min-height: 400px;
+      border-radius: 10px;
+    }
+  </style>
+</head>
+
+<body>
+  <!-- Status Badge -->
+  <div id="statusBadge" class="status-badge status-offline">🔴 Connecting...</div>
+
+  <!-- ---------- HEADER ---------- -->
+  <header>
+    <h1>Noise Pollution Control Board</h1>
+    <div class="right">📞 Helpline: 1800-123-999 | Live Monitoring 24x7</div>
+  </header>
+
+  <!-- ---------- NAVIGATION ---------- -->
+  <nav>
+    <a onclick="showSection('homeSection')">Home</a>
+    <a onclick="showSection('alertsSection')">Live Alerts</a>
+    <a onclick="showSection('mapSection')">Geo-Tagged Map</a>
+    <a onclick="showSection('soundChartSection')">Sound Level Graph</a>
+  </nav>
+
+  <!-- ---------- HOME SECTION ---------- -->
+  <section id="homeSection">
+    <div class="hero">
+      <h2>Welcome to the Noise Pollution Monitoring Portal</h2>
+      <p>Track live sound levels and receive alerts when thresholds are exceeded in your area.</p>
+      <button onclick="showSection('alertsSection')">View Live Alerts</button>
+    </div>
+
+    <h2>📊 Services</h2>
+    <div class="cards">
+      <div class="card" onclick="showSection('alertsSection')">
+        <h3>Live Noise Levels</h3>
+        <p>Monitor real-time sound intensity (dB)</p>
+      </div>
+      <div class="card" onclick="showSection('mapSection')">
+        <h3>Geo-tag Reports</h3>
+        <p>Get precise map-based noise tracking</p>
+      </div>
+      <div class="card" onclick="showSection('alertsSection')">
+        <h3>Threshold Alerts</h3>
+        <p>Instant warnings when levels exceed limits</p>
+      </div>
+      <div class="card" onclick="showSection('soundChartSection')">
+        <h3>Sound Trend Graph</h3>
+        <p>View average sound levels and trends</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ---------- ALERTS SECTION ---------- -->
+  <section id="alertsSection">
+    <h2>📍 Live Alert Notifications</h2>
+    <div style="text-align:center; margin-bottom:10px;">
+      <button id="refreshBtn">🔄 Refresh Data</button>
+    </div>
+    <div id="alertsContainer" class="alerts">
+      <p>No alerts yet. Waiting for live data...</p>
+    </div>
+  </section>
+
+  <!-- ---------- GEO-TAGGED MAP SECTION ---------- -->
+  <section id="mapSection">
+    <h2>🌍 Geo-Tagged Noise Detection Map - Tamil Nadu</h2>
+    <div id="noiseMap"></div>
+  </section>
+
+  <!-- ---------- SOUND GRAPH SECTION ---------- -->
+  <section id="soundChartSection">
+    <h2>📊 Sound Level Trend (Average)</h2>
+    <canvas id="soundChart" width="600" height="300"></canvas>
+  </section>
+
+  <!-- ---------- FOOTER ---------- -->
+  <footer class="footer">
+    © 2025 Noise Pollution Control Board | Smart Environment Monitoring
+  </footer>
+
+  <!-- ---------- SCRIPT START ---------- -->
+  <script>
+    // ========== CONFIGURATION ==========
+    const API_URL = "http://127.0.0.1:8000/get_data";
+    const statusBadge = document.getElementById("statusBadge");
+    const alertsContainer = document.getElementById("alertsContainer");
+    const refreshBtn = document.getElementById("refreshBtn");
+
+    // Update status badge
+    function updateStatus(isOnline) {
+      if (isOnline) {
+        statusBadge.className = "status-badge status-online";
+        statusBadge.textContent = "🟢 Connected";
+      } else {
+        statusBadge.className = "status-badge status-offline";
+        statusBadge.textContent = "🔴 Offline";
+      }
+    }
+
+    // ---------- NAVIGATION FUNCTION ----------
+    function showSection(id) {
+      document.querySelectorAll("section").forEach(sec => sec.style.display = "none");
+      const section = document.getElementById(id);
+      section.style.display = "block";
+
+      // Fix Leaflet map size when switching to map section
+      if (id === "mapSection") map.invalidateSize();
+    }
+
+    // ---------- GEO-TAGGED MAP (Tamil Nadu Focus) ----------
+    const map = L.map('noiseMap').setView([11.1271, 78.6569], 7);
+
+    // Restrict map panning to Tamil Nadu
+    const tamilNaduBounds = [
+      [8.0, 76.0],    // SW corner
+      [13.5, 80.5]    // NE corner
+    ];
+    map.setMaxBounds(tamilNaduBounds);
+    map.on('drag', function() {
+      map.panInsideBounds(tamilNaduBounds, { animate: false });
+    });
+
+    // Map layers: Road & Satellite
+    const road = L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+      maxZoom: 20, attribution: '&copy; Google Maps'
+    }).addTo(map);
+
+    const satellite = L.tileLayer('https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
+      maxZoom: 20, attribution: '&copy; Google Satellite'
+    });
+
+    L.control.layers({
+      "🗺 Road Map": road,
+      "🛰 Satellite": satellite
+    }).addTo(map);
+
+    const markers = {};
+
+    function updateGeoMap(data) {
+      data.forEach(item => {
+        if (!item.latitude || !item.longitude) return;
+
+        // FIXED: Added backticks for template literal
+        const id = `${item.latitude},${item.longitude}`;
+        const message = `
+          <b>📍 ${item.location}</b><br>
+          Noise Level: <b>${item.noise_level} dB</b><br>
+          Status: ${item.status}<br>
+          Time: ${new Date(item.timestamp).toLocaleString()}
+        `;
+        const color = item.status.includes("Alert") ? "red" : "green";
+
+        if (markers[id]) {
+          markers[id].setPopupContent(message);
+          markers[id].setStyle({ color, fillColor: color });
+        } else {
+          markers[id] = L.circleMarker([item.latitude, item.longitude], {
+            radius: 8, color, fillColor: color, fillOpacity: 0.7
+          }).addTo(map).bindPopup(message);
+        }
+      });
+
+      // Optional: zoom to latest point
+      const last = data[data.length - 1];
+      if (last && last.latitude && last.longitude) {
+        map.setView([last.latitude, last.longitude], 9);
+      }
+    }
+
+    async function fetchGeoData() {
+      try {
+        console.log("🔍 Fetching geo data from:", API_URL);
+        const response = await fetch(API_URL);
+        
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        
+        const data = await response.json();
+        console.log("📊 Geo data received:", data.length, "records");
+        
+        updateStatus(true);
+        
+        if (Array.isArray(data) && data.length > 0) {
+          updateGeoMap(data);
+        }
+      } catch (err) {
+        console.error("❌ Geo map fetch failed:", err);
+        updateStatus(false);
+      }
+    }
+
+    // ---------- SOUND LEVEL CHART ----------
+    const ctx = document.getElementById("soundChart").getContext("2d");
+    const soundChart = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [{
+          label: "Average Noise Level (dB)",
+          data: [],
+          borderColor: "#004aad",
+          backgroundColor: "rgba(0,74,173,0.1)",
+          fill: true,
+          tension: 0.3
+        }]
+      },
+      options: {
+        responsive: true,
+        scales: {
+          y: { beginAtZero: true, title: { display: true, text: "Noise (dB)" } },
+          x: { title: { display: true, text: "Time" } }
+        }
+      }
+    });
+
+    async function updateSoundChart() {
+      try {
+        console.log("🔍 Fetching chart data from:", API_URL);
+        const response = await fetch(API_URL);
+        
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        
+        const data = await response.json();
+        console.log("📈 Chart data received:", data.length, "records");
+        
+        if (data.length === 0) return;
+
+        const grouped = {};
+        data.forEach(item => {
+          const minute = new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          if (!grouped[minute]) grouped[minute] = [];
+          grouped[minute].push(item.noise_level);
+        });
+
+        const labels = Object.keys(grouped);
+        const means = labels.map(l => {
+          const arr = grouped[l];
+          const avg = arr.reduce((a, b) => a + b, 0) / arr.length;
+          return avg.toFixed(2);
+        });
+
+        soundChart.data.labels = labels;
+        soundChart.data.datasets[0].data = means;
+        soundChart.update();
+        
+        console.log("✅ Chart updated with", labels.length, "data points");
+      } catch (err) {
+        console.error("❌ Sound Chart update failed:", err);
+      }
+    }
+
+    // ---------- ALERT SECTION ----------
+    async function fetchLiveData() {
+      try {
+        console.log("🔍 Fetching alerts from:", API_URL);
+        const response = await fetch(API_URL);
+        
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        
+        const data = await response.json();
+        console.log("📊 Alert data received:", data.length, "records");
+        console.log("📄 Data sample:", data[0]);
+        
+        updateStatus(true);
+
+        alertsContainer.innerHTML = "";
+        
+        if (data.length === 0) {
+          alertsContainer.innerHTML = "<p>No alerts available. Waiting for sensor data...</p>";
+          return;
+        }
+
+        data.forEach(alert => {
+          const div = document.createElement("div");
+          div.classList.add("alert-item");
+          div.classList.add(alert.status.includes("Alert") ? "alert-exceeded" : "alert-normal");
+          div.innerHTML = `
+            <strong>📍 ${alert.location}</strong><br>
+            Noise Level: <b>${alert.noise_level} dB</b><br>
+            Status: ${alert.status} | Time: ${alert.timestamp}
+          `;
+          alertsContainer.appendChild(div);
+        });
+        
+        console.log("✅ Alerts displayed:", data.length);
+      } catch (error) {
+        console.error("❌ Error fetching live data:", error);
+        updateStatus(false);
+        alertsContainer.innerHTML = `
+          <p>⚠ Unable to fetch live data</p>
+          <p style="font-size: 12px; color: #666;">
+            Error: ${error.message}<br>
+            Make sure serverweb.py is running on port 8000
+          </p>
+        `;
+      }
+    }
+
+    // Refresh button
+    if (refreshBtn) {
+      refreshBtn.addEventListener("click", () => {
+        console.log("🔄 Manual refresh triggered");
+        fetchLiveData();
+        fetchGeoData();
+        updateSoundChart();
+      });
+    }
+
+    // ---------- AUTO REFRESH ---------- 
+    console.log("⏰ Starting auto-refresh (every 5 seconds)");
+    setInterval(() => {
+      fetchGeoData();
+      updateSoundChart();
+      fetchLiveData();
+    }, 5000);
+
+    // Initial fetch
+    console.log("🚀 Initial data fetch...");
+    setTimeout(() => {
+      fetchGeoData();
+      updateSoundChart();
+      fetchLiveData();
+    }, 1000);
+  </script>
+
+</body>
+</html>

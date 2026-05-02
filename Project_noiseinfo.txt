@@ -1,0 +1,354 @@
+﻿/*
+ * ================================================================
+ * ESP32 CODE - MAX9814 + NEO-6M + WiFi -> Python Server
+ * FIXED: Proper microphone calibration for realistic dB readings
+ * ================================================================
+ */
+
+#include <WiFi.h>
+#include <TinyGPSPlus.h>
+#include <HardwareSerial.h>
+#include <math.h>
+
+// ====================== CONFIGURATION ===========================
+const char* ssid = "wifi name";
+const char* password = "wifi-password";
+const char* host = "IP Address";
+const uint16_t port = 8080;
+
+// ====================== PIN DEFINITIONS =========================
+#define MIC_PIN 35
+#define GPS_RX_PIN 16
+#define GPS_TX_PIN 17
+
+// ====================== TIMING ===================================
+unsigned long previousSoundCheck = 0;
+unsigned long previousDataSend = 0;
+unsigned long previousGPSUpdate = 0;
+const long soundCheckInterval = 1000;
+const long dataSendInterval = 5000;
+const long gpsUpdateInterval = 100;
+
+// ====================== THRESHOLDS ==============================
+#define THRESHOLD_DB_DAY 55.0
+#define THRESHOLD_DB_NIGHT 45.0
+
+// ====================== CALIBRATION =============================
+// Adjust these values based on your environment
+#define CALIBRATION_OFFSET -45.0  // Adjust this to match phone readings
+#define MIN_DB 30.0
+#define MAX_DB 100.0
+
+// ====================== VIOLATION TRACKING ======================
+struct ViolationRecord {
+  unsigned long startTime;
+  unsigned long lastViolationTime;
+  float maxDbRecorded;
+  int violationCount;
+  bool alertSent;
+  bool ePetitionGenerated;
+};
+ViolationRecord violation = {0, 0, 0.0, 0, false, false};
+
+// ====================== GPS / NETWORK ===========================
+TinyGPSPlus gps;
+HardwareSerial SerialGPS(2);
+WiFiClient client;
+
+// ====================== SYSTEM STATE ============================
+bool isDayTime = true;
+float lastValidLat = 11.1271;  // Default Tamil Nadu coordinates
+float lastValidLon = 78.6569;
+
+// ====================== FORWARD DECLARATIONS ====================
+float measureSoundLevel();
+void updateGPS();
+bool connectToServer();
+void sendDataToServer(float dB);
+void sendAlert(float dB);
+void generateEPetition();
+void checkThresholdViolation(float dB);
+void resetViolationTracking();
+
+// ====================== GPS UPDATE ==============================
+void updateGPS() {
+  unsigned long start = millis();
+  while (SerialGPS.available() > 0 && (millis() - start < 50)) {
+    char c = SerialGPS.read();
+    if (gps.encode(c)) {
+      if (gps.location.isValid()) {
+        lastValidLat = gps.location.lat();
+        lastValidLon = gps.location.lng();
+      }
+    }
+  }
+}
+
+// ====================== MEASURE SOUND (FIXED) ===================
+float measureSoundLevel() {
+  const int numSamples = 128;  // Increased samples for better accuracy
+  long sum = 0;
+  int minVal = 4095;
+  int maxVal = 0;
+  
+  // Collect samples
+  for (int i = 0; i < numSamples; i++) {
+    int sample = analogRead(MIC_PIN);
+    sum += sample;
+    if (sample < minVal) minVal = sample;
+    if (sample > maxVal) maxVal = sample;
+    delayMicroseconds(100);  // Small delay between samples
+  }
+  
+  // Calculate average (DC offset)
+  int average = sum / numSamples;
+  
+  // Calculate peak-to-peak amplitude
+  int peakToPeak = maxVal - minVal;
+  
+  // Convert to voltage (3.3V reference, 12-bit ADC)
+  float voltage = (peakToPeak * 3.3) / 4096.0;
+  
+  // Simple linear mapping for MAX9814
+  // Typical MAX9814 output: ~1.25V at quiet, varies with sound
+  // This is a simplified calibration - adjust CALIBRATION_OFFSET as needed
+  float dB;
+  
+  if (peakToPeak < 10) {
+    // Very quiet
+    dB = 30.0;
+  } else {
+    // Map voltage to dB (empirical formula)
+    dB = 20.0 * log10(voltage + 0.001) + 94.0 + CALIBRATION_OFFSET;
+  }
+  
+  // Clamp to realistic range
+  if (dB < MIN_DB) dB = MIN_DB;
+  if (dB > MAX_DB) dB = MAX_DB;
+  if (isnan(dB) || isinf(dB)) dB = MIN_DB;
+  
+  // Debug output
+  Serial.print("(ADC: min="); Serial.print(minVal);
+  Serial.print(" max="); Serial.print(maxVal);
+  Serial.print(" avg="); Serial.print(average);
+  Serial.print(" p2p="); Serial.print(peakToPeak);
+  Serial.print(" V="); Serial.print(voltage, 3);
+  Serial.print(") ");
+  
+  return dB;
+}
+
+// ====================== SERVER CONNECT =========================
+bool connectToServer() {
+  if (client.connected()) return true;
+  if (client.connect(host, port)) {
+    Serial.println("🔗 Connected to server");
+    return true;
+  }
+  return false;
+}
+
+// ====================== ALERT / PETITION =======================
+void sendAlert(float dB) {
+  Serial.println("🚨 SENDING ALERT!");
+
+  if (!connectToServer() || !client.connected()) {
+    Serial.println("❌ Alert not sent - no server connection");
+    return;
+  }
+
+  float threshold = isDayTime ? THRESHOLD_DB_DAY : THRESHOLD_DB_NIGHT;
+
+  String alertMsg = "ALERT|";
+  alertMsg += "SoundDb=" + String(dB, 2) + "|";
+  alertMsg += "Threshold=" + String(threshold, 2) + "|";   // FIXED
+  alertMsg += "Lat=" + String(lastValidLat, 6) + "|";
+  alertMsg += "Lon=" + String(lastValidLon, 6) + "|";
+  alertMsg += "Timestamp=" + String(millis()) + "\n";
+
+  client.print(alertMsg);
+  client.flush();
+
+  Serial.println("✅ Alert sent to server");
+}
+
+void generateEPetition() {
+  Serial.println("📋 GENERATING E-PETITION!");
+  if (!connectToServer() || !client.connected()) return;
+
+  String petitionMsg = "EPETITION|";
+  petitionMsg += "SensorID=" + WiFi.macAddress() + "|";
+  petitionMsg += "Location=" + String(lastValidLat, 6) + "," + String(lastValidLon, 6) + "|";
+  petitionMsg += "MaxDb=" + String(violation.maxDbRecorded, 2) + "|";
+  petitionMsg += "ViolationCount=" + String(violation.violationCount) + "|";
+  petitionMsg += "StartTime=" + String(violation.startTime) + "|";
+  petitionMsg += "Duration=48hours\n";
+
+  client.print(petitionMsg);
+  client.flush();
+  Serial.println("✅ E-Petition sent");
+}
+
+void resetViolationTracking() {
+  violation.startTime = 0;
+  violation.lastViolationTime = 0;
+  violation.maxDbRecorded = 0.0;
+  violation.violationCount = 0;
+  violation.alertSent = false;
+  violation.ePetitionGenerated = false;
+}
+
+void checkThresholdViolation(float dB) {
+  float currentThreshold = isDayTime ? THRESHOLD_DB_DAY : THRESHOLD_DB_NIGHT;
+  unsigned long now = millis();
+
+  // --------------------------------------------------------------
+  // CASE 1: Sound exceeds threshold → ACTIVE VIOLATION
+  // --------------------------------------------------------------
+  if (dB > currentThreshold) {
+
+    // Register start of violation
+    if (violation.startTime == 0) {
+      violation.startTime = now;
+      Serial.println("\n⚠️  THRESHOLD VIOLATION STARTED!");
+    }
+
+    // Update last time and increment counter
+    violation.lastViolationTime = now;
+    violation.violationCount++;
+
+    // Update maximum dB seen
+    if (dB > violation.maxDbRecorded) {
+      violation.maxDbRecorded = dB;
+    }
+
+    // --------- ALWAYS SEND ALERT (Python rate-limits) ----------
+    sendAlert(dB);
+
+    // --------------------------------------------------------------
+    // CASE 1A: Check for 48-hour continuous violation → E-Petition
+    // --------------------------------------------------------------
+    unsigned long violationDuration = now - violation.startTime;
+
+    if (violationDuration >= 172800000UL && !violation.ePetitionGenerated) { // 48 hours
+      generateEPetition();
+      violation.ePetitionGenerated = true;
+    }
+
+    return;  // Exit after handling violation case
+  }
+
+  // --------------------------------------------------------------
+  // CASE 2: Noise is back to normal → monitor before resetting
+  // --------------------------------------------------------------
+  if (violation.startTime > 0) {
+    unsigned long timeSinceLastViolation = now - violation.lastViolationTime;
+
+    // If noise has been normal for over 1 hour → reset
+    if (timeSinceLastViolation > 3600000UL) {
+      Serial.println("✅ Violation period ended — Resetting tracker");
+      
+      // RESET VIOLATION STATE
+      violation.startTime = 0;
+      violation.lastViolationTime = 0;
+      violation.maxDbRecorded = 0.0;
+      violation.violationCount = 0;
+      violation.ePetitionGenerated = false;
+
+      // alertSent removed — no need anymore
+    }
+  }
+}
+
+
+// ====================== SEND DATA ====================================
+void sendDataToServer(float dB) {
+  if (!connectToServer() || !client.connected()) return;
+
+  String msg = "DATA|";
+  msg += "SoundDb=" + String(dB, 2) + "|";
+  msg += "Lat=" + String(lastValidLat, 6) + "|";
+  msg += "Lon=" + String(lastValidLon, 6) + "|";
+  msg += "Satellites=" + String(gps.satellites.value()) + "|";
+  msg += "Time=" + String(millis()) + "\n";
+
+  client.print(msg);
+  client.flush();
+  Serial.println("📤 Data sent");
+}
+
+// ====================== SETUP ======================================
+void setup() {
+  Serial.begin(115200);
+  analogReadResolution(12);
+  analogSetPinAttenuation(MIC_PIN, ADC_11db);
+  SerialGPS.begin(9600, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
+
+  Serial.println("\n==============================================");
+  Serial.println(" Urban Noise Monitoring System - FIXED");
+  Serial.println(" Microphone Calibration Corrected");
+  Serial.println("==============================================\n");
+
+  Serial.println("📡 Connecting to WiFi...");
+  WiFi.begin(ssid, password);
+  int attempts = 0;
+  while (WiFi.status() != WL_CONNECTED && attempts < 20) {
+    delay(500);
+    Serial.print(".");
+    attempts++;
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("\n✅ WiFi Connected!");
+    Serial.print("   IP: "); Serial.println(WiFi.localIP());
+    Serial.print("   Server: "); Serial.print(host); 
+    Serial.print(":"); Serial.println(port);
+  } else {
+    Serial.println("\n❌ WiFi failed to connect (will retry in loop)");
+  }
+  
+  Serial.println("\n🎤 Calibration Info:");
+  Serial.print("   Offset: "); Serial.print(CALIBRATION_OFFSET); Serial.println(" dB");
+  Serial.print("   Range: "); Serial.print(MIN_DB); Serial.print(" - "); 
+  Serial.print(MAX_DB); Serial.println(" dB");
+  Serial.println("\n📊 Starting measurements...\n");
+}
+
+// ====================== LOOP =======================================
+void loop() {
+  unsigned long currentMillis = millis();
+
+  if (currentMillis - previousGPSUpdate >= gpsUpdateInterval) {
+    previousGPSUpdate = currentMillis;
+    updateGPS();
+  }
+
+  if (currentMillis - previousSoundCheck >= soundCheckInterval) {
+    previousSoundCheck = currentMillis;
+
+    float dB = measureSoundLevel();
+    Serial.print("🔊 "); Serial.print(dB, 1); Serial.print(" dB | ");
+    if (dB > (isDayTime ? THRESHOLD_DB_DAY : THRESHOLD_DB_NIGHT)) {
+      Serial.print("⚠️  VIOLATION | ");
+    } else {
+      Serial.print("✅ OK | ");
+    }
+
+    Serial.print("GPS: ");
+    if (gps.location.isValid()) {
+      Serial.print("📍 "); Serial.print(gps.satellites.value()); Serial.print(" sats");
+    } else {
+      Serial.print("🔍 Searching");
+    }
+    Serial.println();
+
+    checkThresholdViolation(dB);
+  }
+
+  if (currentMillis - previousDataSend >= dataSendInterval) {
+    previousDataSend = currentMillis;
+    float dB = measureSoundLevel();
+    sendDataToServer(dB);
+    Serial.println("------------------------------------------------------------");
+  }
+}
